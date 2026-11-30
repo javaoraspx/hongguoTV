@@ -303,6 +303,9 @@ class MainActivity : Activity() {
     private val sleepTimer = SleepTimer { android.os.SystemClock.elapsedRealtime() }
     private var sleepStopped = false
     private var playerView: PlayerView? = null
+    // >>> tablet-touch:start
+    private val touchOverlay by lazy { TouchPlaybackOverlay(this) { screen == "player" } }
+    // <<< tablet-touch:end
     private val bufferingIndicator = PlaybackBufferingIndicator(main) { visible ->
         playerView?.setShowBuffering(if (visible) PlayerView.SHOW_BUFFERING_ALWAYS else PlayerView.SHOW_BUFFERING_NEVER)
     }
@@ -3104,6 +3107,9 @@ class MainActivity : Activity() {
                 }
             playerView = view
             root.addView(view, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+            // >>> tablet-touch:start
+            root.setOnTouchListener(touchOverlay.listener)
+            // <<< tablet-touch:end
             view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyVideoRotation() }
             view.post { if (playerView === view) applyVideoRotation() }
             persistentBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
