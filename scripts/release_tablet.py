@@ -166,7 +166,7 @@ def publish(tag):
     notes = ROOT / 'outputs/release-notes.md'
     if existing is None:
         run('gh', 'release', 'create', tag, '--repo', REPOSITORY, '--verify-tag',
-            '--title', f'hongguoTV {version}（平板触摸版）', '--notes-file', str(notes), '--draft')
+            '--title', f'hongguoTV {data["versionName"]}（平板触摸版）', '--notes-file', str(notes), '--draft')
     else:
         require(existing['target_commitish'] == data['sourceCommit'], 'Draft belongs to a different commit')
 
