@@ -473,6 +473,10 @@ class MainActivity : Activity() {
     private var persistentBar: ProgressBar? = null
     private lateinit var playbackText: TextView
     private lateinit var progressBar: ProgressBar
+    // >>> tablet-touch:start
+    /** True while the user drags the seek bar; periodic progress updates must not fight the drag. */
+    private var seekBarDragging = false
+    // <<< tablet-touch:end
     private lateinit var controls: LinearLayout
     private var panel = false
     // Consume the entire shortcut press, even when ACTION_DOWN opens a focusable panel.
@@ -3108,7 +3112,9 @@ class MainActivity : Activity() {
             playerView = view
             root.addView(view, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
             // >>> tablet-touch:start
-            root.setOnTouchListener(touchOverlay.listener)
+            // Attach to the video surface only. The HUD (progress bar + buttons) is a sibling
+            // drawn above it, so its native single-tap clicks are never consumed by gestures.
+            view.setOnTouchListener(touchOverlay.listener)
             // <<< tablet-touch:end
             view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyVideoRotation() }
             view.post { if (playerView === view) applyVideoRotation() }
@@ -3165,17 +3171,46 @@ class MainActivity : Activity() {
             playbackText = text("", 15f, Color.LTGRAY).apply { setPadding(0, dp(10), 0, dp(9)) }
             hud.addView(playbackText)
             progressBar =
-                ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                // >>> tablet-touch:start
+                SeekBar(this).apply {
                     max = 1000
                     progressTintList = android.content.res.ColorStateList.valueOf(accent)
                     progressBackgroundTintList = android.content.res.ColorStateList.valueOf(surface)
+                    thumbTintList = android.content.res.ColorStateList.valueOf(accent)
+                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                            if (!fromUser) return
+                            val p = player ?: return
+                            if (!playbackReady || p.duration <= 0) return
+                            val target =
+                                (TouchGestureMap.seekFraction(value.toFloat(), bar.max) * p.duration).toLong()
+                            playbackText.text =
+                                "跳转到 ${formatTime(target)} / ${formatTime(p.duration)}"
+                        }
+
+                        override fun onStartTrackingTouch(bar: SeekBar) {
+                            seekBarDragging = true
+                        }
+
+                        override fun onStopTrackingTouch(bar: SeekBar) {
+                            seekBarDragging = false
+                            val p = player ?: return
+                            if (!playbackReady || p.duration <= 0) return
+                            val target =
+                                (TouchGestureMap.seekFraction(bar.progress.toFloat(), bar.max) * p.duration).toLong()
+                            seekTo(target)
+                        }
+                    })
                 }
+                // <<< tablet-touch:end
             hud.addView(progressBar, lp(-1, dp(4)))
+            // >>> tablet-touch:start
             hud.addView(
-                text("观看时 ↑ 上一集  ↓ 下一集  ← → 快退/快进\n确认 暂停/继续并打开菜单 · 菜单键 打开菜单", 13f, Color.LTGRAY).apply {
+                text("触摸：点按 显示/隐藏控制 · 双击 播放/暂停 · 长按 快进 · 进度条可拖动\n遥控：↑↓ 切集 · ←→ 快退/快进 · 确认 播放/暂停 · 菜单 打开面板", 13f, Color.LTGRAY).apply {
                     setPadding(0, dp(12), 0, 0)
                 }
             )
+            // <<< tablet-touch:end
             controls =
                 column().apply {
                     setPadding(0, dp(12), 0, 0)
@@ -4538,8 +4573,12 @@ class MainActivity : Activity() {
         playbackText.text =
             "$state  ·  ${formatTime(position)} / ${formatTime(duration)}  ·  $quality  ·  ${PlaybackSpeed.label(p.playbackParameters.speed)}" +
                 (if (sleepTimer.active) "  ·  定时 ${sleepTimer.label()}" else "")
-        progressBar.progress =
-            if (duration > 0) (position * 1000 / duration).toInt().coerceIn(0, 1000) else 0
+        // >>> tablet-touch:start
+        if (!seekBarDragging) {
+            progressBar.progress =
+                if (duration > 0) (position * 1000 / duration).toInt().coerceIn(0, 1000) else 0
+        }
+        // <<< tablet-touch:end
     }
 
     private fun requestPlayback(play: Boolean) {
@@ -5259,7 +5298,15 @@ class MainActivity : Activity() {
             if (key == KeyEvent.KEYCODE_MENU) {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
                     !playerModalOpen() && !playerControlsOpen()
-                ) showPanel()
+                ) {
+                    // >>> tablet-touch:start
+                    // Touchscreen tap toggles the whole control layer (phone habit); the
+                    // physical remote MENU key keeps its original "open panel" behaviour.
+                    if (event.source and android.view.InputDevice.SOURCE_TOUCHSCREEN != 0 &&
+                        hud.visibility == View.VISIBLE
+                    ) hidePlaybackOverlay() else showPanel()
+                    // <<< tablet-touch:end
+                }
                 return true
             }
             if (playerModalOpen()) {

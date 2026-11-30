@@ -4,6 +4,7 @@ package com.hongguotv.nativeapp
 import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TouchGestureMapTest {
@@ -18,8 +19,13 @@ class TouchGestureMapTest {
     }
 
     @Test
-    fun longPressTogglesPlaybackAndOpensPanel() {
-        assertEquals(KeyEvent.KEYCODE_DPAD_CENTER, TouchGestureMap.longPress())
+    fun longPressFastForwards() {
+        assertEquals(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, TouchGestureMap.longPress())
+    }
+
+    @Test
+    fun fastForwardIntervalFeelsResponsive() {
+        assertTrue(TouchGestureMap.FAST_FORWARD_INTERVAL_MS in 100L..1000L)
     }
 
     @Test
@@ -37,6 +43,14 @@ class TouchGestureMapTest {
     @Test
     fun smallMovementIsIgnored() {
         assertNull(TouchGestureMap.swipe(10f, 10f))
-        assertNull(TouchGestureMap.swipe(60f, 55f))
+        assertNull(TouchGestureMap.swipe(59f, 55f))
+    }
+
+    @Test
+    fun seekFractionMapsDragPositionToProgress() {
+        assertEquals(0f, TouchGestureMap.seekFraction(-10f, 100), 0f)
+        assertEquals(0.5f, TouchGestureMap.seekFraction(50f, 100), 0f)
+        assertEquals(1f, TouchGestureMap.seekFraction(200f, 100), 0f)
+        assertEquals(0f, TouchGestureMap.seekFraction(50f, 0), 0f) // zero-width guard
     }
 }

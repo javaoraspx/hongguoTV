@@ -1,0 +1,72 @@
+name: Build and publish tablet-touch release (fork)
+on:
+  push:
+    tags: ['kotlin-v*']
+permissions:
+  contents: read
+# One publisher at a time; never cancel an upload halfway through.
+concurrency:
+  group: kotlin-tablet-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The tablet-touch fork uses its own signing key. It is committed as base64 so the whole
+      # build is self-contained and does not depend on the upstream repository's secrets.
+      - name: Restore tablet-touch signing key
+        run: |
+          set -euo pipefail
+          base64 --decode .github/tablet-signing.jks.b64 > "$RUNNER_TEMP/release.jks"
+          test -s "$RUNNER_TEMP/release.jks"
+          chmod 600 "$RUNNER_TEMP/release.jks"
+          echo "HONGGUOTV_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          echo "HONGGUOTV_STORE_PASSWORD=hongguotv2026" >> "$GITHUB_ENV"
+          echo "HONGGUOTV_KEY_ALIAS=hongguotv" >> "$GITHUB_ENV"
+          echo "HONGGUOTV_KEY_PASSWORD=hongguotv2026" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006'
+
+      - name: Validate release tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 scripts/release_tablet.py validate "$RELEASE_TAG"
+
+      - name: Test and build signed Android 5 / Android 6 APKs
+        run: bash scripts/build-kotlin.sh
+
+      - name: Publish release assets and update.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 scripts/release_tablet.py publish "$RELEASE_TAG"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kotlin-tablet-release-verification
+          path: |
+            kotlin-tv/core/build/reports/tests/test/
+            kotlin-tv/app/build/platform/reports/
+            outputs/update.json
+            outputs/SHA256SUMS
+
+      - name: Remove temporary signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"

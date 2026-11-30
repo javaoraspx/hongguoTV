@@ -22,7 +22,7 @@ class ReleaseContractTest(unittest.TestCase):
 
     def test_current_source_version(self):
         build = (ROOT / 'kotlin-tv/app/build.gradle.kts').read_text()
-        self.assertEqual(('0.16.26', 47, 21), r.source_version(build, 'kotlin-v0.16.26'))
+        self.assertEqual(('0.16.27', 48, 21), r.source_version(build, 'kotlin-v0.16.27'))
 
     def test_source_version(self):
         self.assertEqual(('0.10.0', 10, 21), r.source_version(self.build, self.tag))
@@ -172,7 +172,9 @@ class ReleaseContractTest(unittest.TestCase):
             self.assertEqual([], list(out.iterdir()))
 
     def test_repository_and_workflow_contract(self):
-        self.assertIn(f'REPOSITORY = "{r.REPOSITORY}"', (ROOT / 'kotlin-tv/core/src/main/kotlin/com/hongguotv/core/AppUpdates.kt').read_text())
+        # >>> tablet-touch:start (fork update source)
+        self.assertIn('REPOSITORY = "javaoraspx/hongguoTV"', (ROOT / 'kotlin-tv/core/src/main/kotlin/com/hongguotv/core/AppUpdates.kt').read_text())
+        # <<< tablet-touch:end
         workflow = (ROOT / '.github/workflows/kotlin-release.yml').read_text()
         self.assertIn("tags: ['kotlin-v*']", workflow)
         self.assertNotIn('branches:', workflow)

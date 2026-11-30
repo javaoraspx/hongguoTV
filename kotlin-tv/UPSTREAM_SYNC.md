@@ -41,3 +41,29 @@
 - Android 回归 185 项通过、3 项 Android 6 专用测试跳过；Release lint 0 错误、89 警告；签名包构建成功。新增状态更新与焦点保持测试，并补充收藏旧集数冲突的预览回归。
 - 已在 API 36 TV 模拟器保留登录态覆盖安装：账户收藏 40 部可读取，同一作品预览和卡片均显示 300 集；设置页显示「当前已登录红果账户」。登录／退出瞬间的原位更新由回归测试验证，未退出用户的真实账号。
 - 修复测试包：`outputs/hongguotv-login-display-fixes-20261111-test.apk`，继续保持 0.9.0 / 9，未正式发布。
+
+## 平板触摸层：fork 本地改动与上游同步策略
+
+本 fork 在安卓播放界面增加了触摸操作（点按显示/隐藏控制层、双击播放/暂停、长按连续快进、拖动进度条定位）。所有本地改动集中在下列位置，同步上游时精确保留即可，**核心播放协议代码不保留任何本地改动**。
+
+| 位置 | 本地改动 | 同步策略 |
+| --- | --- | --- |
+| `app/src/main/kotlin/com/hongguotv/nativeapp/TouchGestureMap.kt` | 新增：手势→KeyEvent 纯映射 | 整文件保留 |
+| `app/src/main/kotlin/com/hongguotv/nativeapp/TouchPlaybackOverlay.kt` | 新增：触摸层，长按连续快进 | 整文件保留 |
+| `app/src/main/kotlin/com/hongguotv/nativeapp/MainActivity.kt` | 6 处 `// >>> tablet-touch:start` / `// <<< tablet-touch:end` 包裹的 hook（触摸层实例、监听改挂 PlayerView、可拖动 SeekBar、拖动时进度更新让路、触摸点按切换 HUD、触摸提示文案） | 按标记保留：标记内用本地版本，标记外用上游版本 |
+| `core/src/main/kotlin/com/hongguotv/core/AppUpdates.kt` | 更新源常量改为 `javaoraspx/hongguoTV` | 仅保留这一行（带 `tablet-touch` 标记） |
+| `core/src/test/kotlin/com/hongguotv/core/AppUpdatesTest.kt` | 下载链接断言指向 fork 仓库 | 保留这一行 |
+| `tools/test_release_contract.py` | 更新源仓库断言 | 按标记保留 |
+
+**同步步骤**：
+
+1. `git fetch upstream && git rebase upstream/main`（或 merge）。
+2. 遇到冲突时，`MainActivity.kt` 及上表中带 `tablet-touch` 标记的文件：标记内保留本 fork 的触摸改动，标记外全部采用上游版本。
+3. `core/` 下的播放协议、签名、设备注册、端点代码（`MobilePlayback.kt`、`PlayRetry.kt`、`DeviceRegister.kt`、`DeviceRegistrar.kt`、`Signer.kt`、`V5Constants.kt` 等）**一律采用上游版本**，不做本地保留；唯一例外是 `AppUpdates.kt` 的更新源常量。
+4. 同步后运行 `:core:test` 与 `:app:testDebugUnitTest`，确认触摸层测试（`TouchGestureMapTest`、`TouchPlaybackOverlayTest`）通过。
+
+**发布流程**：
+
+- 上游 `.github/workflows/kotlin-release.yml` 与 `scripts/release_tv.py` 保持原样，其仓库限制使它在 fork 中不会运行。
+- fork 使用 `.github/workflows/kotlin-tablet-release.yml` 配合 `scripts/release_tablet.py`：由 Actions 构建 APK、校验新签名、生成 `update.json`、创建并发布 Release。签名密钥以 base64 形式随仓库存放于 `.github/tablet-signing.jks.b64`，不依赖上游 secrets。
+- 发布由 Actions 完成，助手不手动上传 APK；每次发版只需推送代码与 `kotlin-vX.Y.Z` 标签。
