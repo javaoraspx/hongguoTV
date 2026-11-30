@@ -304,7 +304,46 @@ class MainActivity : Activity() {
     private var sleepStopped = false
     private var playerView: PlayerView? = null
     // >>> tablet-touch:start
-    private val touchOverlay by lazy { TouchPlaybackOverlay(this) { screen == "player" } }
+    /** Live seek-drag host: previews progress while the finger moves, commits on release. */
+    private val seekDragHost =
+        object : SeekDragHost {
+            override fun currentFraction(): Float {
+                val p = player ?: return 0f
+                val duration = p.duration
+                if (!playbackReady || duration <= 0) return 0f
+                return (currentPosition().toFloat() / duration).coerceIn(0f, 1f)
+            }
+
+            override fun onSeekDrag(fraction: Float, commit: Boolean) {
+                val p = player ?: return
+                if (!playbackReady || p.duration <= 0) return
+                val target = (fraction * p.duration).toLong().coerceIn(0, (p.duration - 500).coerceAtLeast(0))
+                if (commit) {
+                    seekBarDragging = false
+                    main.removeCallbacks(seekRunnable)
+                    seekTo(target)
+                } else {
+                    seekBarDragging = true
+                    pendingSeek = target
+                    progressBar.progress = (fraction * 1000f).toInt().coerceIn(0, 1000)
+                    showHud()
+                    seekHint?.apply {
+                        animate().cancel()
+                        alpha = 1f
+                        text = "${formatTime(target)} / ${formatTime(p.duration)}"
+                        visibility = View.VISIBLE
+                    }
+                }
+            }
+
+            override fun onBackFromEdge() {
+                if (screen == "player") playerBack()
+            }
+        }
+
+    private val touchOverlay by lazy {
+        TouchPlaybackOverlay(this, seekDragHost) { screen == "player" }
+    }
     // <<< tablet-touch:end
     private val bufferingIndicator = PlaybackBufferingIndicator(main) { visible ->
         playerView?.setShowBuffering(if (visible) PlayerView.SHOW_BUFFERING_ALWAYS else PlayerView.SHOW_BUFFERING_NEVER)
@@ -3161,6 +3200,10 @@ class MainActivity : Activity() {
                             intArrayOf(Color.TRANSPARENT, Color.argb(240, 11, 15, 21)),
                         )
                 }
+            // >>> tablet-touch:start
+            // Visible back affordance at the top of the HUD — phones have no hardware back key.
+            addButton(hud, "‹ 返回") { playerBack() }
+            // <<< tablet-touch:end
             playbackTitle =
                 text("", 23f, Color.WHITE).apply {
                     maxLines = 1
@@ -5206,6 +5249,38 @@ class MainActivity : Activity() {
         }
     }
 
+    // >>> tablet-touch:start
+    /**
+     * Becomes true once a real touch happens. This is the most reliable "phone/tablet user"
+     * signal: TV remote users never touch the screen, so TV focus-navigation behaviour is kept.
+     * A non-consuming probe on the root view sets it for every screen (including the home page).
+     */
+    private var touchActive = false
+    /** Timestamp of the first back press on the home page, for double-press-to-exit. */
+    private var catalogBackAt = 0L
+
+    /** Handle a back press on the home page, adapting to phone (double exit) vs TV (focus). */
+    private fun catalogBack(): Boolean {
+        if (!touchActive) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (catalogBackAt > 0 && now - catalogBackAt < 2000) {
+            finish()
+            return true
+        }
+        catalogBackAt = now
+        Toast.makeText(this, "再按一次退出 hongguoTV", Toast.LENGTH_SHORT).show()
+        return true
+    }
+
+    /** Player back used by the HUD button and the left-edge swipe gesture. */
+    private fun playerBack() {
+        if (screen != "player") return
+        if (episodePanel != null) { episodePanel?.dismiss(); return }
+        if (panel && !playError) { hidePanel(); return }
+        returnToDetail()
+    }
+    // <<< tablet-touch:end
+
     private fun goBack() {
         if (!library.isLoaded) {
             finish()
@@ -5269,7 +5344,12 @@ class MainActivity : Activity() {
                 else if (collection != null) {
                     leaveCollection()
                     showCatalog()
-                } else nav.getOrNull(tab)?.requestFocus()
+                }
+                // >>> tablet-touch:start
+                // Touch users have no focus navigation: at the home top level, offer double-exit.
+                else if (touchActive && catalogBack()) Unit
+                // <<< tablet-touch:end
+                else nav.getOrNull(tab)?.requestFocus()
         }
     }
 
@@ -5280,6 +5360,14 @@ class MainActivity : Activity() {
         super.onUserInteraction()
         gradualPreloader?.yieldToUser()
     }
+
+    // >>> tablet-touch:start
+    /** Observe real screen touches at the top level without consuming them, to adapt back/exit. */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) touchActive = true
+        return super.dispatchTouchEvent(event)
+    }
+    // <<< tablet-touch:end
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val key = event.keyCode

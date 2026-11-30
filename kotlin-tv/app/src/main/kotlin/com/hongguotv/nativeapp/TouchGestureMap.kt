@@ -5,14 +5,17 @@ import android.view.KeyEvent
 import kotlin.math.abs
 
 /**
- * Tablet touch layer: gesture -> KeyEvent mapping.
+ * Tablet touch layer: gesture -> KeyEvent mapping plus drag-to-seek math.
  *
- * The mapping is kept pure so it can be unit-tested without a device. Playback behaviour itself
- * stays in MainActivity's existing dispatchKeyEvent path, which already understands these keys.
+ * Kept pure so it can be unit-tested without a device. Playback behaviour stays in MainActivity's
+ * existing dispatchKeyEvent path; continuous drag seeking is delivered through SeekDragHost.
  */
 internal object TouchGestureMap {
     /** Minimum movement (in pixels) before a drag counts as a swipe. */
     const val SWIPE_THRESHOLD_PX = 60f
+
+    /** Movement (in pixels) that turns a press into a seek drag instead of a tap. */
+    const val DRAG_SLOP_PX = 20f
 
     /** Delay between repeated fast-forward events while a long press is held. */
     const val FAST_FORWARD_INTERVAL_MS = 350L
@@ -38,4 +41,12 @@ internal object TouchGestureMap {
     /** Progress position (0f..1f) used to translate a seek-bar drag into a playback target. */
     fun seekFraction(x: Float, width: Int): Float =
         if (width <= 0) 0f else (x / width).coerceIn(0f, 1f)
+
+    /**
+     * Seek target while horizontally dragging on the video surface: the current progress is the
+     * origin and one screen width of movement equals the whole timeline (B站/腾讯视频 style).
+     */
+    fun dragFraction(startFraction: Float, dx: Float, width: Int): Float =
+        if (width <= 0) startFraction.coerceIn(0f, 1f)
+        else (startFraction + dx / width).coerceIn(0f, 1f)
 }

@@ -53,4 +53,20 @@ class TouchGestureMapTest {
         assertEquals(1f, TouchGestureMap.seekFraction(200f, 100), 0f)
         assertEquals(0f, TouchGestureMap.seekFraction(50f, 0), 0f) // zero-width guard
     }
+
+    @Test
+    fun dragFractionMapsSurfaceDragToSeekTarget() {
+        // One full screen width of drag advances the whole timeline.
+        assertEquals(0.8f, TouchGestureMap.dragFraction(0.3f, 500f, 1000), 0.001f)
+        // Dragging back clamps at zero; forward clamps at one.
+        assertEquals(0f, TouchGestureMap.dragFraction(0.3f, -1000f, 1000), 0.001f)
+        assertEquals(1f, TouchGestureMap.dragFraction(0.8f, 1000f, 1000), 0.001f)
+        // Zero width guard.
+        assertEquals(0.3f, TouchGestureMap.dragFraction(0.3f, 100f, 0), 0.001f)
+    }
+
+    @Test
+    fun dragSlopIsTighterThanSwipeThreshold() {
+        assertTrue(TouchGestureMap.DRAG_SLOP_PX < TouchGestureMap.SWIPE_THRESHOLD_PX)
+    }
 }
