@@ -34,6 +34,7 @@ class RecordingSeekHost : SeekDragHost {
     var fraction = 0.3f
     val previews = mutableListOf<Float>()
     val commits = mutableListOf<Float>()
+    val speedHolds = mutableListOf<Boolean>()
     var edgeBacks = 0
 
     override fun currentFraction(): Float = fraction
@@ -41,12 +42,13 @@ class RecordingSeekHost : SeekDragHost {
         if (commit) commits.add(fraction) else previews.add(fraction)
     }
     override fun onBackFromEdge() { edgeBacks++ }
+    override fun onSpeedHold(active: Boolean) { speedHolds.add(active) }
 }
 
 /**
  * Runtime verification of the tablet/phone touch layer without a device: gestures are converted
  * into the KeyEvents MainActivity understands, continuous drag-seek previews then commits, the
- * left edge goes back, a held long press repeats fast-forward, and the enable switch is honoured.
+ * left edge goes back, a held long press temporarily boosts speed, and the enable switch is honoured.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [23])
@@ -122,10 +124,14 @@ class TouchPlaybackOverlayTest {
     }
 
     @Test
-    fun verticalSwipeSendsEpisodeKeys() {
+    fun verticalSwipeSendsEpisodeKeysInPhoneDirection() {
         val f = fixture()
-        swipe(f.view, 100f, 400f, 100f, 100f) // up -> next episode
-        assertTrue(f.codes.contains(KeyEvent.KEYCODE_MEDIA_NEXT))
+        swipe(f.view, 100f, 400f, 100f, 100f) // up -> previous episode
+        assertTrue(f.codes.contains(KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+
+        val g = fixture()
+        swipe(g.view, 100f, 100f, 100f, 400f) // down -> next episode
+        assertTrue(g.codes.contains(KeyEvent.KEYCODE_MEDIA_NEXT))
     }
 
     @Test
@@ -148,23 +154,23 @@ class TouchPlaybackOverlayTest {
     }
 
     @Test
-    fun longPressRepeatsFastForwardUntilFingerLifts() {
+    fun longPressBoostsSpeedUntilFingerLifts() {
         val f = fixture()
         val now = SystemClock.uptimeMillis()
         val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 500f, 300f, 0)
         f.view.dispatchTouchEvent(down)
         shadowOf(Looper.getMainLooper()).idleFor(700, TimeUnit.MILLISECONDS)
-        val afterFirst = f.codes.count { it == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD }
-        assertTrue("长按应立即触发一次快进, count=$afterFirst", afterFirst >= 1)
+
+        assertEquals(listOf(true), f.host.speedHolds)
+        assertTrue("长按不应再发送快进键", f.codes.isEmpty())
         shadowOf(Looper.getMainLooper()).idleFor(800, TimeUnit.MILLISECONDS)
-        val afterRepeat = f.codes.count { it == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD }
-        assertTrue("持续按住应重复快进, first=$afterFirst repeated=$afterRepeat", afterRepeat > afterFirst)
+        assertEquals("倍速切换不应重复触发", listOf(true), f.host.speedHolds)
+
         val upTime = SystemClock.uptimeMillis()
         val up = MotionEvent.obtain(upTime, upTime, MotionEvent.ACTION_UP, 500f, 300f, 0)
         f.view.dispatchTouchEvent(up)
-        val afterUp = f.codes.count { it == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD }
-        shadowOf(Looper.getMainLooper()).idleFor(1200, TimeUnit.MILLISECONDS)
-        assertEquals(afterUp, f.codes.count { it == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD })
+        assertEquals(listOf(true, false), f.host.speedHolds)
+        assertTrue("松开后不应发送快进键", f.codes.isEmpty())
         down.recycle(); up.recycle()
     }
 }

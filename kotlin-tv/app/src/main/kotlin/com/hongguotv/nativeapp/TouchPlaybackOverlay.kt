@@ -2,8 +2,6 @@
 package com.hongguotv.nativeapp
 
 import android.app.Activity
-import android.os.Handler
-import android.os.Looper
 import android.view.GestureDetector
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -11,7 +9,7 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
 
-/** Callback used by the touch layer for continuous drag-to-seek and edge-back. */
+/** Callback used by the touch layer for drag-to-seek, edge-back and temporary speed boost. */
 internal interface SeekDragHost {
     /** Current playback progress in 0f..1f, used as the origin of a seek drag. */
     fun currentFraction(): Float
@@ -19,13 +17,16 @@ internal interface SeekDragHost {
     fun onSeekDrag(fraction: Float, commit: Boolean)
     /** Swipe from the left edge to the right goes back, like Bilibili / Tencent Video. */
     fun onBackFromEdge() {}
+    /** Long press holds 2x playback; release restores the previous speed. */
+    fun onSpeedHold(active: Boolean) {}
 }
 
 /**
  * Tablet/phone touch layer for the video surface. Behaviour follows common mobile players:
  * - single tap toggles the controls, double tap toggles play/pause
  * - horizontal drag seeks continuously with a live preview, released position is applied
- * - long press fast-forwards repeatedly while held
+ * - long press temporarily switches to 2x speed and restores the old speed on release
+ * - swipe up goes to the previous episode, swipe down to the next one
  * - swipe from the left edge goes back
  *
  * The listener is attached to PlayerView only; HUD buttons are siblings and keep native clicks.
@@ -37,9 +38,6 @@ internal class TouchPlaybackOverlay(
     private val seekHost: SeekDragHost? = null,
     private val enabled: () -> Boolean = { true },
 ) {
-    private val main = Handler(Looper.getMainLooper())
-    private var fastForward: Runnable? = null
-
     private var surfaceWidth = 1
     private var downX = 0f
     private var downY = 0f
@@ -48,22 +46,25 @@ internal class TouchPlaybackOverlay(
     private var dragConsumed = false
     private var edgeCandidate = false
     private var edgeConsumed = false
+    private var speedBoosted = false
 
     private val gestures = object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean = true
 
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            if (!dragConsumed && !edgeConsumed) send(TouchGestureMap.tap())
+            if (!dragConsumed && !edgeConsumed && !speedBoosted) send(TouchGestureMap.tap())
             return true
         }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (!dragConsumed && !edgeConsumed) send(TouchGestureMap.doubleTap())
+            if (!dragConsumed && !edgeConsumed && !speedBoosted) send(TouchGestureMap.doubleTap())
             return true
         }
 
         override fun onLongPress(e: MotionEvent) {
-            if (!dragConsumed && !edgeConsumed && !edgeCandidate) startFastForward()
+            if (dragConsumed || edgeConsumed || edgeCandidate || speedBoosted) return
+            speedBoosted = true
+            seekHost?.onSpeedHold(true)
         }
 
         override fun onFling(
@@ -73,6 +74,7 @@ internal class TouchPlaybackOverlay(
             velocityY: Float,
         ): Boolean {
             if (dragConsumed || edgeConsumed) return true
+            stopSpeedBoost()
             val dx = e2.x - (e1?.x ?: e2.x)
             val dy = e2.y - (e1?.y ?: e2.y)
             if (abs(dx) > abs(dy) && seekHost != null) {
@@ -94,7 +96,7 @@ internal class TouchPlaybackOverlay(
 
     val listener = View.OnTouchListener { view, event ->
         if (!enabled()) {
-            stopFastForward()
+            stopSpeedBoost()
             resetGesture()
             return@OnTouchListener false
         }
@@ -114,7 +116,7 @@ internal class TouchPlaybackOverlay(
                 val dy = event.y - downY
                 if (edgeCandidate && !edgeConsumed && dx > surfaceWidth / 3f && abs(dx) > abs(dy)) {
                     edgeConsumed = true
-                    stopFastForward()
+                    stopSpeedBoost()
                     seekHost?.onBackFromEdge()
                     return@OnTouchListener true
                 }
@@ -123,7 +125,7 @@ internal class TouchPlaybackOverlay(
                 ) {
                     dragging = true
                     dragConsumed = true
-                    stopFastForward()
+                    stopSpeedBoost()
                     startFraction = seekHost?.currentFraction() ?: 0f
                     view.parent?.requestDisallowInterceptTouchEvent(true)
                 }
@@ -143,7 +145,7 @@ internal class TouchPlaybackOverlay(
                     }
                     dragging = false
                 }
-                stopFastForward()
+                stopSpeedBoost()
             }
         }
         detector.onTouchEvent(event)
@@ -156,22 +158,11 @@ internal class TouchPlaybackOverlay(
         edgeConsumed = false
     }
 
-    /** Repeat fast-forward while the finger stays down after a long press. */
-    private fun startFastForward() {
-        stopFastForward()
-        val repeat = object : Runnable {
-            override fun run() {
-                send(TouchGestureMap.longPress())
-                main.postDelayed(this, TouchGestureMap.FAST_FORWARD_INTERVAL_MS)
-            }
-        }
-        fastForward = repeat
-        repeat.run() // Seek immediately, then keep repeating until ACTION_UP/CANCEL.
-    }
-
-    private fun stopFastForward() {
-        fastForward?.let { main.removeCallbacks(it) }
-        fastForward = null
+    /** Long press no longer repeats seek keys; the host temporarily changes playback speed. */
+    private fun stopSpeedBoost() {
+        if (!speedBoosted) return
+        speedBoosted = false
+        seekHost?.onSpeedHold(false)
     }
 
     private fun send(code: Int) {

@@ -19,25 +19,15 @@ class TouchGestureMapTest {
     }
 
     @Test
-    fun longPressFastForwards() {
-        assertEquals(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, TouchGestureMap.longPress())
-    }
-
-    @Test
-    fun fastForwardIntervalFeelsResponsive() {
-        assertTrue(TouchGestureMap.FAST_FORWARD_INTERVAL_MS in 100L..1000L)
-    }
-
-    @Test
     fun horizontalSwipeSeeks() {
         assertEquals(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, TouchGestureMap.swipe(120f, 10f))
         assertEquals(KeyEvent.KEYCODE_MEDIA_REWIND, TouchGestureMap.swipe(-120f, 10f))
     }
 
     @Test
-    fun verticalSwipeChangesEpisode() {
-        assertEquals(KeyEvent.KEYCODE_MEDIA_PREVIOUS, TouchGestureMap.swipe(10f, 120f))
-        assertEquals(KeyEvent.KEYCODE_MEDIA_NEXT, TouchGestureMap.swipe(10f, -120f))
+    fun verticalSwipeChangesEpisodeInPhoneDirection() {
+        assertEquals(KeyEvent.KEYCODE_MEDIA_NEXT, TouchGestureMap.swipe(10f, 120f))
+        assertEquals(KeyEvent.KEYCODE_MEDIA_PREVIOUS, TouchGestureMap.swipe(10f, -120f))
     }
 
     @Test

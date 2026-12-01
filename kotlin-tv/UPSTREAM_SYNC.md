@@ -44,12 +44,12 @@
 
 ## 平板触摸层：fork 本地改动与上游同步策略
 
-本 fork 在安卓播放界面增加了接近 bilibili / 腾讯视频手机端的触摸操作：单击显示/隐藏控制层、双击播放/暂停、水平拖动实时预览并松手提交进度、长按连续快进、从左侧边缘右滑返回、HUD 顶部返回按钮；首页触摸用户双击返回退出。所有本地改动集中在下列位置，同步上游时精确保留即可，**核心播放协议代码不保留任何本地改动**。
+本 fork 在安卓播放界面增加了接近 bilibili / 腾讯视频手机端的触摸操作：单击显示/隐藏控制层、双击播放/暂停、水平拖动实时预览并松手提交进度、长按临时 2 倍速播放并松手还原、上滑上一集/下滑下一集、从左侧边缘右滑返回、HUD 顶部返回按钮；首页触摸用户双击返回退出。所有本地改动集中在下列位置，同步上游时精确保留即可，**核心播放协议代码不保留任何本地改动**。
 
 | 位置 | 本地改动 | 同步策略 |
 | --- | --- | --- |
 | `app/src/main/kotlin/com/hongguotv/nativeapp/TouchGestureMap.kt` | 新增：手势→KeyEvent 纯映射、拖动 seek 数学计算 | 整文件保留 |
-| `app/src/main/kotlin/com/hongguotv/nativeapp/TouchPlaybackOverlay.kt` | 新增：PlayerView 触摸层，拖动 seek、边缘返回、长按快进、单击/双击/滑动 | 整文件保留 |
+| `app/src/main/kotlin/com/hongguotv/nativeapp/TouchPlaybackOverlay.kt` | 新增：PlayerView 触摸层，拖动 seek、边缘返回、长按 2 倍速、单击/双击/上下滑动 | 整文件保留 |
 | `app/src/main/kotlin/com/hongguotv/nativeapp/MainActivity.kt` | `// >>> tablet-touch:start` / `// <<< tablet-touch:end` 包裹的 hook：触摸层实例、seekDragHost、监听改挂 PlayerView、可拖动 SeekBar、拖动时进度预览与实时进度条、触摸点按切换 HUD、HUD 返回按钮、触摸会话判断、首页双击退出 | 按标记保留：标记内用本地版本，标记外用上游版本 |
 | `core/src/main/kotlin/com/hongguotv/core/AppUpdates.kt` | 更新源常量改为 `javaoraspx/hongguoTV` | 仅保留这一行（带 `tablet-touch` 标记） |
 | `core/src/test/kotlin/com/hongguotv/core/AppUpdatesTest.kt` | 下载链接断言指向 fork 仓库 | 保留这一行 |
@@ -59,6 +59,8 @@
 
 - 触摸监听只挂在 `PlayerView` 上，HUD 按钮仍使用原生点击，避免一次点击被两层同时消费。
 - 水平拖动视频画面时，进度条与提示文字实时预览目标时间，松手才真正 seek；拖动不会误触单击/双击。
+- 长按画面只切换当前播放器为 2 倍速，松手还原按下前速度；不修改全局默认倍速设置，也不再发送连续快进键。
+- 上滑切到上一集，下滑切到下一集；横向 quick fling 仍按距离 seek。
 - 左边缘右滑和 HUD「‹ 返回」都优先关闭弹层/面板，否则返回详情页。
 - 真实触摸才会开启首页双击退出；遥控器用户仍沿用原有焦点导航与确认退出逻辑。
 
@@ -73,4 +75,4 @@
 
 - 上游 `.github/workflows/kotlin-release.yml` 与 `scripts/release_tv.py` 保持原样，其仓库限制使它在 fork 中不会运行。
 - fork 使用 `.github/workflows/kotlin-tablet-release.yml` 配合 `scripts/release_tablet.py`：由 Actions 构建 APK、校验新签名、生成 `update.json`、创建并发布 Release。签名密钥以 base64 形式随仓库存放于 `.github/tablet-signing.jks.b64`，不依赖上游 secrets。
-- 发布由 Actions 完成，助手不手动上传 APK；每次发版只需推送代码与 `kotlin-vX.Y.Z` 标签。当前版本为 `0.16.28 / 49`。
+- 发布由 Actions 完成，助手不手动上传 APK；每次发版只需推送代码与 `kotlin-vX.Y.Z` 标签。当前版本为 `0.16.29 / 50`。

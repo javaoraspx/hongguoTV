@@ -307,6 +307,9 @@ class MainActivity : Activity() {
     /** Live seek-drag host: previews progress while the finger moves, commits on release. */
     private val seekDragHost =
         object : SeekDragHost {
+            private var speedHoldPlayer: androidx.media3.common.Player? = null
+            private var speedBeforeHold = 1f
+
             override fun currentFraction(): Float {
                 val p = player ?: return 0f
                 val duration = p.duration
@@ -338,6 +341,33 @@ class MainActivity : Activity() {
 
             override fun onBackFromEdge() {
                 if (screen == "player") playerBack()
+            }
+
+            /** Hold for 2x playback; the global speed setting is not changed. */
+            override fun onSpeedHold(active: Boolean) {
+                if (active) {
+                    val p = player ?: return
+                    if (speedHoldPlayer != null) return
+                    speedHoldPlayer = p
+                    speedBeforeHold = p.playbackParameters.speed
+                    p.setPlaybackSpeed(2f)
+                    showHud()
+                    seekHint?.apply {
+                        animate().cancel()
+                        alpha = 1f
+                        text = "2倍速播放中"
+                        visibility = View.VISIBLE
+                    }
+                    return
+                }
+                val p = speedHoldPlayer ?: return
+                speedHoldPlayer = null
+                p.setPlaybackSpeed(speedBeforeHold)
+                seekHint?.apply {
+                    animate().cancel()
+                    alpha = 0f
+                    visibility = View.GONE
+                }
             }
         }
 

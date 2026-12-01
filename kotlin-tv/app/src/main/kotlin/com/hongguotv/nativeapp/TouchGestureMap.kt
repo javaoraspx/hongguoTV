@@ -17,24 +17,19 @@ internal object TouchGestureMap {
     /** Movement (in pixels) that turns a press into a seek drag instead of a tap. */
     const val DRAG_SLOP_PX = 20f
 
-    /** Delay between repeated fast-forward events while a long press is held. */
-    const val FAST_FORWARD_INTERVAL_MS = 350L
-
     /** Tap shows/hides the playback control panel. */
     fun tap(): Int = KeyEvent.KEYCODE_MENU
 
     /** Double tap toggles play/pause without opening the panel. */
     fun doubleTap(): Int = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
 
-    /** Long press repeatedly fast-forwards while held (see TouchPlaybackOverlay). */
-    fun longPress(): Int = KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
-
     /** Swipe: horizontal seeks, vertical switches episode. Returns null for small moves. */
     fun swipe(dx: Float, dy: Float): Int? = when {
         abs(dx) > abs(dy) && abs(dx) >= SWIPE_THRESHOLD_PX ->
             if (dx > 0) KeyEvent.KEYCODE_MEDIA_FAST_FORWARD else KeyEvent.KEYCODE_MEDIA_REWIND
         abs(dy) > abs(dx) && abs(dy) >= SWIPE_THRESHOLD_PX ->
-            if (dy > 0) KeyEvent.KEYCODE_MEDIA_PREVIOUS else KeyEvent.KEYCODE_MEDIA_NEXT
+            // Phone convention requested here: swipe up = previous episode, down = next.
+            if (dy > 0) KeyEvent.KEYCODE_MEDIA_NEXT else KeyEvent.KEYCODE_MEDIA_PREVIOUS
         else -> null
     }
 
