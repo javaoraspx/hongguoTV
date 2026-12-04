@@ -14,9 +14,13 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,6 +91,7 @@ class PlaybackQueueTest {
                     "getCurrentMediaItemIndex" -> index
                     "getCurrentPosition" -> position
                     "getBufferedPosition" -> bufferedPosition
+                    "getTotalBufferedDuration" -> (bufferedPosition - position).coerceAtLeast(0L)
                     "getVideoDecoderCounters" -> videoCounters
                     "getDuration" -> 90000L
                     "getPlaybackState" -> state
@@ -135,8 +140,9 @@ class PlaybackQueueTest {
             } as ExoPlayer
     }
 
-    private fun fixture(test: (MainActivity, QueuePlayer, Library, OpenedStream) -> Unit) {
+    private fun fixture(attachWindow: Boolean = false, test: (MainActivity, QueuePlayer, Library, OpenedStream) -> Unit) {
         val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        if (attachWindow) controller.visible()
         val activity = controller.get()
         try {
             val library = get(activity, "library") as Library
@@ -187,6 +193,43 @@ class PlaybackQueueTest {
     }
 
     @Test
+    fun relatedSeriesLookupWaitsForVideoAndDoesNotReplaceForegroundWork() = fixture { activity, fake, library, _ ->
+        val requests = AtomicInteger()
+        val job = FutureTask { Unit }
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            requests.incrementAndGet()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body("""{"code":0,"data":[]}""".toResponseBody()).build()
+        }.build()
+        set(activity, "workJob", job)
+        set(activity, "repository", ContentRepository(http))
+        fake.bufferedPosition = 15_000
+        invoke(activity, "maybePrepareSeries")
+        assertNull(get(activity, "nextSeriesScope"))
+        library.seriesAutoplay = true
+        set(activity, "waitingForFirstFrame", true)
+        invoke(activity, "maybePrepareSeries")
+        assertNull(get(activity, "nextSeriesScope"))
+        assertEquals(0, requests.get())
+
+        set(activity, "waitingForFirstFrame", false)
+        invoke(activity, "maybePrepareSeries")
+        assertSame(job, get(activity, "workJob"))
+        assertFalse(job.isCancelled)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (get(activity, "nextSeriesScope") != null && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            ShadowLooper.idleMainLooper()
+        }
+
+        assertEquals(true, get(activity, "nextSeriesResolved"))
+        assertNull(get(activity, "nextSeriesCandidate"))
+        invoke(activity, "maybePrepareSeries")
+        assertNull(get(activity, "nextSeriesScope"))
+        assertEquals(1, requests.get())
+    }
+
+    @Test
     fun releaseRetiresDecoderBeforeDetachingTheSurface() = fixture { activity, fake, _, _ ->
         val view = PlayerView(activity).apply { player = fake.player }
         set(activity, "playerView", view)
@@ -214,7 +257,10 @@ class PlaybackQueueTest {
             assertEquals(true, get(activity, "panel"))
             assertEquals(android.view.View.VISIBLE, clock.visibility)
             assertEquals(1, controls.childCount)
-            assertEquals(6, (controls.getChildAt(0) as LinearLayout).childCount)
+            assertEquals(7, (controls.getChildAt(0) as LinearLayout).childCount)
+            val quality = controls.findViewWithTag<View>("quality")
+            assertEquals(quality.id, controls.findViewWithTag<View>("speed").nextFocusRightId)
+            assertEquals(controls.findViewWithTag<View>("danmaku").id, quality.nextFocusRightId)
             assertEquals(before, fake.player.playWhenReady)
             invoke(activity, "hidePlaybackOverlay")
             assertEquals(android.view.View.GONE, clock.visibility)
@@ -395,6 +441,52 @@ class PlaybackQueueTest {
     }
 
     @Test
+    fun queuedEpisodeDoesNotRestartWhenFrameAndPositionSamplesAlternate() = fixture { activity, fake, library, _ ->
+        blockDuplicateMetadataRequests(activity)
+        invoke(activity, "queuePreparedEpisode", "102:${library.maxQuality}")
+        fake.index = 1
+        val counters = DecoderCounters().apply { renderedOutputBufferCount = 1200 }
+        fake.videoCounters = counters
+        assertEquals(true, invoke(activity, "advanceQueuedEpisode", 90_000L, true))
+
+        (get(activity, "tick") as Runnable).run()
+        repeat(26) { sample ->
+            if (sample % 2 == 0) fake.position += 1000L else counters.renderedOutputBufferCount += 25
+            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+        }
+
+        assertFalse("Advancing video and position must keep the original player", fake.calls.contains("release"))
+        assertEquals(false, get(activity, "waitingForFirstFrame"))
+        assertEquals("102", fake.items.single().mediaId)
+    }
+
+    @Test
+    fun queuedEpisodeKeepsPlayingWhenFrameMetadataIsTheOnlyVideoSignal() = fixture { activity, fake, library, _ ->
+        blockDuplicateMetadataRequests(activity)
+        invoke(activity, "queuePreparedEpisode", "102:${library.maxQuality}")
+        fake.index = 1
+        val diagnostics = PlaybackDiagnostics("test")
+        val format = Format.Builder().build()
+        set(activity, "playerDiagnostics", diagnostics)
+        assertNull(fake.videoCounters)
+        assertEquals(true, invoke(activity, "advanceQueuedEpisode", 90_000L, true))
+
+        (get(activity, "tick") as Runnable).run()
+        repeat(26) { second ->
+            fake.position += 1000L
+            repeat(2) { frame ->
+                diagnostics.onVideoFrameAboutToBeRendered(second * 1_000_000L + frame * 40_000L, 0, format, null)
+            }
+            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+        }
+
+        assertFalse("The episode is rendering even when decoder counters are missing", fake.calls.contains("release"))
+        assertEquals(false, get(activity, "waitingForFirstFrame"))
+        assertEquals("102", fake.items.single().mediaId)
+        assertTrue(checkNotNull(library.progress("1")).position >= 20_000L)
+    }
+
+    @Test
     fun manualSwitchRestartsTheSelectedEpisodeWhenOnlyThePlayheadAdvances() = fixture { activity, fake, library, _ ->
         blockDuplicateMetadataRequests(activity)
         library.autoNext = false
@@ -405,12 +497,16 @@ class PlaybackQueueTest {
         ShadowLooper.idleMainLooper()
         assertEquals("102", fake.items.single().mediaId)
         assertEquals(true, get(activity, "waitingForFirstFrame"))
-        // The audio clock may run even if a retained decoder emits no new video.
+        // The audio clock and repeated metadata for one frame do not prove video progress.
         fake.videoCounters = DecoderCounters().apply { renderedOutputBufferCount = 1200 }
+        val diagnostics = PlaybackDiagnostics("test")
+        val format = Format.Builder().build()
+        set(activity, "playerDiagnostics", diagnostics)
 
         (get(activity, "tick") as Runnable).run()
         repeat(19) {
             fake.position += 1000L
+            diagnostics.onVideoFrameAboutToBeRendered(0L, 0, format, null)
             ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
         }
         assertFalse(fake.calls.contains("release"))
@@ -506,17 +602,72 @@ class PlaybackQueueTest {
     }
 
     @Test
-    fun confirmPausesOpensMenuAndItsReleaseCannotClickResume() = fixture { activity, fake, _, _ ->
+    fun confirmPausesOpensMenuAndItsReleaseCannotClickResume() = fixture { activity, fake, library, _ ->
         press(activity, KeyEvent.KEYCODE_DPAD_CENTER, repeats = 5)
         assertFalse(fake.playing)
         assertEquals(true, get(activity, "panel"))
         val controls = get(activity, "controls") as LinearLayout
         val primary = controls.getChildAt(0) as LinearLayout
-        assertEquals(listOf("播放", "选集", "倍速 1×", "弹幕设置", "本集评论", "更多设置"), (0 until primary.childCount).map { (primary.getChildAt(it) as TextView).text.toString() })
+        assertEquals(
+            listOf("播放", "选集", "倍速 1×", "清晰度 ${library.maxQuality}P", "弹幕设置", "本集评论", "更多设置"),
+            (0 until primary.childCount).map { (primary.getChildAt(it) as TextView).text.toString() },
+        )
         assertTrue(primary.getChildAt(0).hasFocus())
         primary.getChildAt(0).performClick()
         assertTrue(fake.playing)
         assertEquals(false, get(activity, "panel"))
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-port-mdpi")
+    fun portraitQualityShortcutOpensThePickerWithoutPausing() = fixture { activity, fake, library, _ ->
+        invoke(activity, "showPanel", true)
+        val controls = get(activity, "controls") as LinearLayout
+        val primary = controls.getChildAt(0) as LinearLayout
+        val secondary = controls.getChildAt(1) as LinearLayout
+        assertEquals(4, primary.childCount)
+        assertEquals(3, secondary.childCount)
+        val quality = primary.findViewWithTag<TextView>("quality")
+        assertEquals("清晰度 ${library.maxQuality}P", quality.contentDescription)
+        assertFalse(quality.isFocusableInTouchMode)
+        assertTrue(quality.performClick())
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        val selected = dialog.window!!.decorView.findViewWithTag<View>(
+            "choice-${PlaybackQuality.options.indexOf(library.maxQuality)}",
+        )
+        assertEquals("${library.maxQuality}P，当前已选", selected.contentDescription)
+        assertTrue(fake.playing)
+        dialog.dismiss()
+    }
+
+    @Test
+    fun playbackNetworkSpeedCanBeToggledWithoutLeavingThePlayer() = fixture(attachWindow = true) { activity, fake, library, _ ->
+        val badge = TextView(activity).apply { visibility = View.GONE }
+        set(activity, "playbackNetworkSpeed", badge)
+        press(activity, KeyEvent.KEYCODE_MENU)
+        val controls = get(activity, "controls") as LinearLayout
+        val settings = controls.findViewWithTag<View>("playback-settings")
+        assertTrue(settings.isAttachedToWindow)
+        settings.performClick()
+
+        fun toggle(): View =
+            org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView.findViewWithTag("choice-12")
+
+        assertFalse(library.showNetworkSpeed)
+        assertEquals("显示网速 关闭", toggle().contentDescription)
+        assertTrue(toggle().performClick())
+        ShadowLooper.idleMainLooper()
+        assertTrue(library.showNetworkSpeed)
+        assertEquals(View.VISIBLE, badge.visibility)
+        assertEquals("网速 —", badge.text.toString())
+
+        assertEquals("显示网速 开启", toggle().contentDescription)
+        assertTrue(toggle().performClick())
+        ShadowLooper.idleMainLooper()
+        assertFalse(library.showNetworkSpeed)
+        assertEquals(View.GONE, badge.visibility)
+        assertTrue(fake.playing)
+        org.robolectric.shadows.ShadowDialog.getLatestDialog().dismiss()
     }
 
     @Test
@@ -651,6 +802,8 @@ class PlaybackQueueTest {
             anchor.performClick()
             val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
             assertTrue(dialog.isShowing)
+            val display = activity.resources.displayMetrics
+            assertEquals(display.widthPixels / 3, dialog.window!!.attributes.width)
             assertEquals("1" to if (index == 0) "101" else "102", requested.poll(5, TimeUnit.SECONDS))
             assertEquals(playing, fake.playing)
             assertTrue(invoke(activity, "playerModalOpen") as Boolean)
@@ -659,6 +812,10 @@ class PlaybackQueueTest {
             assertTrue(anchor.hasFocus())
             assertEquals(playing, fake.playing)
             assertFalse(fake.calls.any { it in listOf("pause", "play", "stop", "setPlayWhenReady") })
+            press(activity, KeyEvent.KEYCODE_BACK)
+            assertEquals(View.GONE, (get(activity, "controls") as View).visibility)
+            assertEquals(View.GONE, (get(activity, "hud") as View).visibility)
+            assertEquals("player", get(activity, "screen"))
         }
     }
 
