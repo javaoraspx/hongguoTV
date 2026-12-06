@@ -64,6 +64,7 @@
 - 左边缘右滑和 HUD「‹ 返回」都优先关闭弹层/面板，否则返回详情页。
 - 真实触摸才会开启首页双击退出；遥控器用户仍沿用原有焦点导航与确认退出逻辑。
 - 上游新增的 `touchSeekBar` / `toggleTouchControls()` 属于上游触摸 UI，默认保留；其中 `PlayerView` 的 `setOnClickListener { toggleTouchControls() }` 在 `tablet-touch` 标记内被禁用，因为 fork 的单击已通过触摸层合成 MENU 键处理，避免同一次点击切换两次。画面水平拖动的预览会镜像到可见的 `touchSeekBar`，两套进度条互不干扰。
+- 上游 0.16.32 新增的 `installEpisodeSwipe()`（上下滑切集，内部同样调用 `setOnTouchListener`）也在 `tablet-touch` 标记内被禁用：它会覆盖 fork 的 `touchOverlay.listener`，且上下滑切集已由 `TouchPlaybackOverlay` 实现。上游的 `EpisodeSwipe.kt` 文件本身保留（跟随上游），只是不调用。
 - TV 遥控的 `confirmExit()`、播放协议/画质/网速/弹幕/主题等核心改动均随上游更新，不在 fork 内改。
 
 **同步步骤**：
@@ -77,4 +78,4 @@
 
 - 上游 `.github/workflows/kotlin-release.yml` 与 `scripts/release_tv.py` 保持原样，其仓库限制使它在 fork 中不会运行。
 - fork 使用 `.github/workflows/kotlin-tablet-release.yml` 配合 `scripts/release_tablet.py`：由 Actions 构建 APK、校验新签名、生成 `update.json`、创建并发布 Release。签名密钥以 base64 形式随仓库存放于 `.github/tablet-signing.jks.b64`，不依赖上游 secrets。
-- 发布由 Actions 完成，助手不手动上传 APK；每次发版只需推送代码与 `kotlin-vX.Y.Z` 标签。当前版本为 `0.16.31 / 52`（已同步上游 0.16.30 的全部核心改动）。
+- 发布由 Actions 完成，助手不手动上传 APK；每次发版只需推送代码与 `kotlin-vX.Y.Z` 标签。当前版本为 `0.16.34 / 55`（已同步上游 0.16.33 的全部核心改动）。
