@@ -61,7 +61,7 @@ class MainActivity : Activity() {
         }
     }
     private val phoneConsole by lazy {
-        PhoneConsole(this, tvTools, phoneCatalog, ::phoneControl) { keyword, requestedPage, result ->
+        PhoneConsole(this, tvTools, phoneCatalog, ::phoneControl, searchRepository = repository) { keyword, requestedPage, result ->
             saveProgress()
             releasePlayer()
             library.rememberSearch(keyword, ContentType.SHORT)
@@ -724,7 +724,8 @@ class MainActivity : Activity() {
         view.id = View.generateViewId()
         view.isSelected = selected
         view.isFocusable = true
-        view.isFocusableInTouchMode = true
+        // Touch should activate the control immediately; D-pad navigation still takes focus.
+        view.isFocusableInTouchMode = false
         fun paint(focused: Boolean) {
             view.background = TvStyle.card(this, focused, selected)
         }
@@ -1061,6 +1062,12 @@ class MainActivity : Activity() {
     }
 
     private fun error(parent: LinearLayout, problem: Throwable, retry: () -> Unit) {
+        if (problem is EpisodeDirectoryUnavailableException) {
+            message(parent, "完整分集暂不可用")
+            parent.addView(text(problem.message.orEmpty(), 13f, muted))
+            addButton(parent, "返回选剧", onClick = ::goBack).requestFocus()
+            return
+        }
         message(parent, "暂时无法加载，请稍后重试。")
         val detail = networkFailureReason(problem)
             ?: problem.message.orEmpty().replace(Regex("https?://\\S+"), "[地址]").take(160)
@@ -5329,7 +5336,7 @@ class MainActivity : Activity() {
                     }
                 }
             }
-        }, focusInTouchMode = !touchControls)
+        })
     }
 
     /**
