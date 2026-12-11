@@ -79,4 +79,5 @@
 - 上游 `.github/workflows/kotlin-release.yml` 与 `scripts/release_tv.py` 保持原样，其仓库限制使它在 fork 中不会运行。
 - fork 使用 `.github/workflows/kotlin-tablet-release.yml` 配合 `scripts/release_tablet.py`：由 Actions 构建 APK、校验新签名、生成 `update.json`、创建并发布 Release。签名密钥以 base64 形式随仓库存放于 `.github/tablet-signing.jks.b64`，不依赖上游 secrets。
 - 上游 0.16.34/0.16.35 的搜索 HTTP 444 修复、搜索仓库注入（`searchRepository`）、分集暂不可用提示（`EpisodeDirectoryUnavailableException`）与触摸焦点响应（`isFocusableInTouchMode = false`、`focusInTouchMode` 参数移除）均跟随上游采用；本次 `MainActivity.kt` 无冲突，12 处 `tablet-touch` 标记块自动保留。
-- 发布由 Actions 完成，助手不手动上传 APK；每次发版只需推送代码与 `kotlin-vX.Y.Z` 标签。当前版本为 `0.16.36 / 57`（已同步上游 0.16.35 的全部核心改动）。
+- 上游 0.16.36 的解码失败降级重构（`PlaybackQualityRecovery.reduceAfterDecoderFailure`、按当前播放源计算 `decoderScope`、`recreateView = true` 重建播放器）与内容仓库改进均跟随上游采用；本次 `MainActivity.kt` 无冲突自动合并，12 处 `tablet-touch` 标记块完好保留。
+- 发布由 Actions 完成，助手不手动上传 APK；每次发版只需推送代码与 `kotlin-vX.Y.Z` 标签。当前版本为 `0.16.37 / 58`（已同步上游 0.16.36 的全部核心改动）。
